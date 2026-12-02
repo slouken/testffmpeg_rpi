@@ -158,12 +158,47 @@ void CVideoDisplayWayland::SetOverlayRect( const SDL_Rect &rect )
 
 
 //--------------------------------------------------------------------------------------------------
+// Calculate CRC32, optionally neon accelerated
+//--------------------------------------------------------------------------------------------------
+#ifdef __aarch64__
+#include <sys/auxv.h>
+extern "C" {
+	Uint32 crc32_neon( Uint32 crc, const Uint8 *data, size_t len );
+}
+#endif
+static Uint32 GetCRC32( Uint32 crc, const Uint8 *data, size_t len )
+{
+#ifdef __aarch64__
+	static bool s_bChecked;
+	static bool s_bSupportsNeonCRC32;
+
+	if ( !s_bChecked )
+	{
+		// Our neon CRC32 implementation uses crc32x, which is only available on Raspberry Pi 5+
+		unsigned long features = getauxval(AT_HWCAP);
+		s_bSupportsNeonCRC32 = !!(features & HWCAP_ATOMICS);
+		s_bChecked = true;
+	}
+
+	if ( s_bSupportsNeonCRC32 )
+	{
+		return crc32_neon( crc, data, len );
+	}
+	else
+#endif
+	{
+		return crc32( crc, data, len );
+	}
+}
+
+
+//--------------------------------------------------------------------------------------------------
 // Update the overlay with new content
 //--------------------------------------------------------------------------------------------------
 void CVideoDisplayWayland::UpdateOverlay()
 {
 	// Check to see whether the overlay has changed
-	Uint32 unCRC = crc32(0, (Uint8 *)m_pOverlaySurface->pixels, m_pOverlaySurface->h * m_pOverlaySurface->pitch);
+	Uint32 unCRC = GetCRC32( 0, (Uint8 *)m_pOverlaySurface->pixels, m_pOverlaySurface->h * m_pOverlaySurface->pitch );
 	if ( unCRC == m_unOverlayCRC )
 	{
 		return;
